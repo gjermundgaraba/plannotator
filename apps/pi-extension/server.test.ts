@@ -110,13 +110,13 @@ describe("pi review server", () => {
       expect(diffResponse.status).toBe(200);
       const diffPayload = await diffResponse.json() as {
         rawPatch: string;
-        gitContext?: { diffOptions: Array<{ id: string }> };
+        vcsContext?: { diffOptions: Array<{ id: string }> };
         origin?: string;
         repoInfo?: { display: string };
       };
       expect(diffPayload.origin).toBe("pi");
       expect(diffPayload.rawPatch).toContain("diff --git a/untracked.txt b/untracked.txt");
-      expect(diffPayload.gitContext?.diffOptions.map((option) => option.id)).toEqual(
+      expect(diffPayload.vcsContext?.diffOptions.map((option) => option.id)).toEqual(
         expect.arrayContaining(["uncommitted", "staged", "unstaged", "last-commit"]),
       );
       expect(diffPayload.repoInfo?.display).toBeTruthy();

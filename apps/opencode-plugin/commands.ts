@@ -13,7 +13,7 @@ import {
   startAnnotateServer,
   handleAnnotateServerReady,
 } from "@plannotator/server/annotate";
-import { getGitContext, runGitDiffWithContext } from "@plannotator/server/git";
+import { getVcsProvider } from "@plannotator/server/vcs";
 import { parsePRUrl, checkAuth, fetchPR, getCliName, getMRLabel, getMRNumberLabel, getDisplayRepo } from "@plannotator/server/pr";
 import { resolveMarkdownFile } from "@plannotator/server/resolve-file";
 
@@ -40,7 +40,8 @@ export async function handleReviewCommand(
   let rawPatch: string;
   let gitRef: string;
   let diffError: string | undefined;
-  let gitContext: Awaited<ReturnType<typeof getGitContext>> | undefined;
+  let gitContext: Awaited<ReturnType<Awaited<ReturnType<typeof getVcsProvider>>["getContext"]>> | undefined;
+  let vcsProvider: Awaited<ReturnType<typeof getVcsProvider>> | undefined;
   let prMetadata: Awaited<ReturnType<typeof fetchPR>>["metadata"] | undefined;
 
   if (isPRMode) {
@@ -72,8 +73,9 @@ export async function handleReviewCommand(
   } else {
     client.app.log({ level: "info", message: "Opening code review UI..." });
 
-    gitContext = await getGitContext(directory);
-    const diffResult = await runGitDiffWithContext("uncommitted", gitContext);
+    vcsProvider = await getVcsProvider(directory);
+    gitContext = await vcsProvider.getContext(directory);
+    const diffResult = await vcsProvider.runDiff("uncommitted", gitContext.defaultBranch, gitContext.cwd);
     rawPatch = diffResult.patch;
     gitRef = diffResult.label;
     diffError = diffResult.error;
@@ -86,6 +88,7 @@ export async function handleReviewCommand(
     origin: "opencode",
     diffType: isPRMode ? undefined : "uncommitted",
     gitContext,
+    vcsProvider,
     prMetadata,
     sharingEnabled: await getSharingEnabled(),
     shareBaseUrl: getShareBaseUrl(),

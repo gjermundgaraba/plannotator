@@ -31,34 +31,49 @@ const args = process.argv.slice(2);
 const isStaged = args.includes("--staged");
 const gitRef = args.filter((arg) => arg !== "--staged").join(" ").trim();
 
-// Build git diff command
+// Detect VCS: try jj first, fall back to git
+const isJj = (await $`jj root`.quiet().nothrow()).exitCode === 0
+  && process.env.PLANNOTATOR_VCS !== "git";
+
+// Build diff command
 let diffCommand: string[];
-if (isStaged) {
-  diffCommand = ["git", "diff", "--no-ext-diff", "--staged"];
-} else if (gitRef) {
-  diffCommand = ["git", "diff", "--no-ext-diff", gitRef];
+if (isJj) {
+  if (isStaged) {
+    console.error("jj has no staging area. Showing working copy changes instead.");
+  }
+  if (gitRef) {
+    diffCommand = ["jj", "diff", "--from", gitRef, "--to", "@", "--git"];
+  } else {
+    diffCommand = ["jj", "diff", "--git"];
+  }
 } else {
-  diffCommand = ["git", "diff", "--no-ext-diff"];
+  if (isStaged) {
+    diffCommand = ["git", "diff", "--no-ext-diff", "--staged"];
+  } else if (gitRef) {
+    diffCommand = ["git", "diff", "--no-ext-diff", gitRef];
+  } else {
+    diffCommand = ["git", "diff", "--no-ext-diff"];
+  }
 }
 
-// Execute git diff
+// Execute diff
 let rawPatch = "";
 try {
   const result = await $`${diffCommand}`.quiet();
   rawPatch = result.text();
 } catch (err) {
-  console.error("Failed to get git diff:", err);
+  console.error(`Failed to get ${isJj ? "jj" : "git"} diff:`, err);
   process.exit(1);
 }
 
 // Determine display ref for UI
 let displayRef: string;
-if (isStaged) {
+if (isStaged && !isJj) {
   displayRef = "--staged";
 } else if (gitRef) {
-  displayRef = gitRef;
+  displayRef = isJj ? `vs ${gitRef}` : gitRef;
 } else {
-  displayRef = "working tree";
+  displayRef = isJj ? "working copy" : "working tree";
 }
 
 // Start the review server

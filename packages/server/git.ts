@@ -9,8 +9,8 @@ import {
   type DiffOption,
   type DiffResult,
   type DiffType,
-  type GitCommandResult,
-  type GitContext,
+  type CommandResult,
+  type VcsContext,
   type ReviewGitRuntime,
   type WorktreeInfo,
   getCurrentBranch as getCurrentBranchCore,
@@ -30,14 +30,14 @@ export type {
   DiffOption,
   DiffType,
   DiffResult,
-  GitContext,
+  VcsContext,
   WorktreeInfo,
 } from "@plannotator/shared/review-core";
 
 async function runGit(
   args: string[],
   options?: { cwd?: string },
-): Promise<GitCommandResult> {
+): Promise<CommandResult> {
   const proc = Bun.spawn(["git", ...args], {
     cwd: options?.cwd,
     stdout: "pipe",
@@ -76,7 +76,7 @@ export function getWorktrees(): Promise<WorktreeInfo[]> {
   return getWorktreesCore(runtime);
 }
 
-export function getGitContext(cwd?: string): Promise<GitContext> {
+export function getGitContext(cwd?: string): Promise<VcsContext> {
   return getGitContextCore(runtime, cwd);
 }
 
@@ -90,7 +90,7 @@ export function runGitDiff(
 
 export function runGitDiffWithContext(
   diffType: DiffType,
-  gitContext: GitContext,
+  gitContext: VcsContext,
 ): Promise<DiffResult> {
   return runGitDiffWithContextCore(runtime, diffType, gitContext);
 }

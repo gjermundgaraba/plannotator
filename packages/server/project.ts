@@ -21,25 +21,30 @@ export { sanitizeTag, extractRepoName, extractDirName } from "@plannotator/share
  * 3. null (if nothing useful found)
  */
 export async function detectProjectName(): Promise<string | null> {
-  // Try git repo name first
+  // Try jj repo root first
+  try {
+    const jjResult = await $`jj root`.quiet().nothrow();
+    if (jjResult.exitCode === 0) {
+      const repoName = extractRepoName(jjResult.stdout.toString());
+      if (repoName) return repoName;
+    }
+  } catch {}
+
+  // Try git repo name
   try {
     const result = await $`git rev-parse --show-toplevel`.quiet().nothrow();
     if (result.exitCode === 0) {
       const repoName = extractRepoName(result.stdout.toString());
       if (repoName) return repoName;
     }
-  } catch {
-    // Git not available or not in a repo - continue to fallback
-  }
+  } catch {}
 
   // Fallback to current directory name
   try {
     const cwd = process.cwd();
     const dirName = extractDirName(cwd);
     if (dirName) return dirName;
-  } catch {
-    // process.cwd() failed (rare)
-  }
+  } catch {}
 
   return null;
 }

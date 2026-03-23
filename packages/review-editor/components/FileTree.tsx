@@ -26,6 +26,7 @@ interface FileTreeProps {
   onSelectWorktree?: (path: string | null) => void;
   currentBranch?: string;
   stagedFiles?: Set<string>;
+  vcsType?: string;
   searchQuery?: string;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSearchChange?: (value: string) => void;
@@ -57,6 +58,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onSelectWorktree,
   currentBranch,
   stagedFiles,
+  vcsType,
   searchQuery = '',
   searchInputRef,
   onSearchChange,
@@ -210,7 +212,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
             {searchQuery.trim() ? 'Results' : 'Files'}
           </span>
           <div className="flex items-center gap-1.5">
-            {stagedFiles && stagedFiles.size > 0 && (
+            {vcsType !== 'jj' && stagedFiles && stagedFiles.size > 0 && (
               <>
                 <span className="text-xs text-primary font-medium">
                   {stagedFiles.size} added
@@ -261,7 +263,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               <option value="">{currentBranch || 'Main repo'}</option>
               {worktrees.map(wt => (
                 <option key={wt.path} value={wt.path}>
-                  {(wt.branch || wt.path.split('/').pop()) + ' (worktree)'}
+                  {(wt.branch || wt.path.split('/').pop()) + (vcsType === 'jj' ? ' (workspace)' : ' (worktree)')}
                 </option>
               ))}
             </select>

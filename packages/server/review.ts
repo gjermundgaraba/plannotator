@@ -10,7 +10,8 @@
  */
 
 import { isRemoteSession, getServerPort } from "./remote";
-import { type DiffType, type GitContext, runGitDiff, getFileContentsForDiff, gitAddFile, gitResetFile, parseWorktreeDiffType, validateFilePath } from "./git";
+import { type DiffType, type VcsContext, runGitDiff, getFileContentsForDiff, gitAddFile, gitResetFile, parseWorktreeDiffType, validateFilePath } from "./git";
+import type { VcsProvider } from "@plannotator/shared/vcs";
 import { getRepoInfo } from "./repo";
 import { handleImage, handleUpload, handleAgents, handleServerReady, handleDraftSave, handleDraftLoad, handleDraftDelete, handleFavicon, type OpencodeClient } from "./shared-handlers";
 import { contentHash, deleteDraft } from "./draft";
@@ -18,10 +19,10 @@ import { createEditorAnnotationHandler } from "./editor-annotations";
 import { type PRMetadata, type PRReviewFileComment, fetchPRFileContent, fetchPRContext, submitPRReview, getUser, prRefFromMetadata, getDisplayRepo, getMRLabel, getMRNumberLabel } from "./pr";
 import { createAIEndpoints, ProviderRegistry, SessionManager, createProvider, type AIEndpoints } from "@plannotator/ai";
 
-// Re-export utilities
 export { isRemoteSession, getServerPort } from "./remote";
 export { openBrowser } from "./browser";
-export { type DiffType, type DiffOption, type GitContext, type WorktreeInfo } from "./git";
+export { type DiffType, type DiffOption, type VcsContext, type WorktreeInfo } from "./git";
+export type { VcsProvider } from "@plannotator/shared/vcs";
 export { type PRMetadata } from "./pr";
 export { handleServerReady as handleReviewServerReady } from "./shared-handlers";
 
@@ -40,8 +41,10 @@ export interface ReviewServerOptions {
   origin?: "opencode" | "claude-code" | "pi";
   /** Current diff type being displayed */
   diffType?: DiffType;
-  /** Git context with branch info and available diff options */
-  gitContext?: GitContext;
+  /** VCS context with branch info and available diff options */
+  gitContext?: VcsContext;
+  /** VCS provider for diff operations (if provided, used instead of git imports) */
+  vcsProvider?: VcsProvider;
   /** Whether URL sharing is enabled (default: true) */
   sharingEnabled?: boolean;
   /** Custom base URL for share links (default: https://share.plannotator.ai) */
@@ -88,7 +91,7 @@ const RETRY_DELAY_MS = 500;
 export async function startReviewServer(
   options: ReviewServerOptions
 ): Promise<ReviewServerResult> {
-  const { htmlContent, origin, gitContext, sharingEnabled = true, shareBaseUrl, onReady, prMetadata } = options;
+  const { htmlContent, origin, gitContext, vcsProvider, sharingEnabled = true, shareBaseUrl, onReady, prMetadata } = options;
 
   const isPRMode = !!prMetadata;
   const draftKey = contentHash(options.rawPatch);
@@ -234,7 +237,7 @@ export async function startReviewServer(
               gitRef: currentGitRef,
               origin,
               diffType: isPRMode ? undefined : currentDiffType,
-              gitContext: isPRMode ? undefined : gitContext,
+              vcsContext: isPRMode ? undefined : gitContext,
               sharingEnabled,
               shareBaseUrl,
               repoInfo,
@@ -265,8 +268,9 @@ export async function startReviewServer(
               const defaultBranch = gitContext?.defaultBranch || "main";
               const defaultCwd = gitContext?.cwd;
 
-              // Run the new diff
-              const result = await runGitDiff(newDiffType, defaultBranch, defaultCwd);
+              const result = vcsProvider
+                ? await vcsProvider.runDiff(newDiffType, defaultBranch, defaultCwd)
+                : await runGitDiff(newDiffType, defaultBranch, defaultCwd);
 
               // Update state
               currentPatch = result.patch;
@@ -332,13 +336,9 @@ export async function startReviewServer(
 
             const defaultBranch = gitContext?.defaultBranch || "main";
             const defaultCwd = gitContext?.cwd;
-            const result = await getFileContentsForDiff(
-              currentDiffType,
-              defaultBranch,
-              filePath,
-              oldPath,
-              defaultCwd,
-            );
+            const result = vcsProvider
+              ? await vcsProvider.getFileContentsForDiff(currentDiffType, defaultBranch, filePath, oldPath, defaultCwd)
+              : await getFileContentsForDiff(currentDiffType, defaultBranch, filePath, oldPath, defaultCwd);
             return Response.json(result);
           }
 
@@ -366,10 +366,24 @@ export async function startReviewServer(
                 cwd = gitContext?.cwd;
               }
 
-              if (body.undo) {
-                await gitResetFile(body.filePath, cwd);
+              if (vcsProvider) {
+                if (body.undo) {
+                  if (!vcsProvider.unstageFile) {
+                    return Response.json({ error: "Staging not supported for this VCS" }, { status: 400 });
+                  }
+                  await vcsProvider.unstageFile(body.filePath, cwd);
+                } else {
+                  if (!vcsProvider.stageFile) {
+                    return Response.json({ error: "Staging not supported for this VCS" }, { status: 400 });
+                  }
+                  await vcsProvider.stageFile(body.filePath, cwd);
+                }
               } else {
-                await gitAddFile(body.filePath, cwd);
+                if (body.undo) {
+                  await gitResetFile(body.filePath, cwd);
+                } else {
+                  await gitAddFile(body.filePath, cwd);
+                }
               }
 
               return Response.json({ ok: true });

@@ -6,6 +6,7 @@
  */
 
 import { resolve as resolvePath } from "node:path";
+import type { VcsType } from "./vcs";
 
 export type DiffType =
   | "uncommitted"
@@ -26,7 +27,8 @@ export interface WorktreeInfo {
   head: string;
 }
 
-export interface GitContext {
+export interface VcsContext {
+  vcsType: VcsType;
   currentBranch: string;
   defaultBranch: string;
   diffOptions: DiffOption[];
@@ -40,7 +42,7 @@ export interface DiffResult {
   error?: string;
 }
 
-export interface GitCommandResult {
+export interface CommandResult {
   stdout: string;
   stderr: string;
   exitCode: number;
@@ -50,7 +52,7 @@ export interface ReviewGitRuntime {
   runGit: (
     args: string[],
     options?: { cwd?: string },
-  ) => Promise<GitCommandResult>;
+  ) => Promise<CommandResult>;
   readTextFile: (path: string) => Promise<string | null>;
 }
 
@@ -132,7 +134,7 @@ export async function getWorktrees(
 export async function getGitContext(
   runtime: ReviewGitRuntime,
   cwd?: string,
-): Promise<GitContext> {
+): Promise<VcsContext> {
   const [currentBranch, defaultBranch] = await Promise.all([
     getCurrentBranch(runtime, cwd),
     getDefaultBranch(runtime, cwd),
@@ -160,6 +162,7 @@ export async function getGitContext(
       : null;
 
   return {
+    vcsType: "git" as VcsType,
     currentBranch,
     defaultBranch,
     diffOptions,
@@ -209,9 +212,9 @@ async function getUntrackedFileDiffs(
 }
 
 function assertGitSuccess(
-  result: GitCommandResult,
+  result: CommandResult,
   args: string[],
-): GitCommandResult {
+): CommandResult {
   if (result.exitCode === 0) return result;
 
   const command = `git ${args.join(" ")}`;
@@ -401,7 +404,7 @@ export async function runGitDiff(
 export async function runGitDiffWithContext(
   runtime: ReviewGitRuntime,
   diffType: DiffType,
-  gitContext: GitContext,
+  gitContext: VcsContext,
 ): Promise<DiffResult> {
   return runGitDiff(runtime, diffType, gitContext.defaultBranch, gitContext.cwd);
 }

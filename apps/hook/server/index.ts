@@ -48,7 +48,7 @@ import {
   startAnnotateServer,
   handleAnnotateServerReady,
 } from "@plannotator/server/annotate";
-import { getGitContext, runGitDiff } from "@plannotator/server/git";
+import { getVcsProvider, type VcsContext, type VcsProvider } from "@plannotator/server/vcs";
 import { parsePRUrl, checkAuth, fetchPR, getCliName, getCliInstallUrl, getMRLabel, getMRNumberLabel, getDisplayRepo } from "@plannotator/server/pr";
 import { writeRemoteShareLink } from "@plannotator/server/share-url";
 import { resolveMarkdownFile } from "@plannotator/server/resolve-file";
@@ -147,7 +147,8 @@ if (args[0] === "sessions") {
   let rawPatch: string;
   let gitRef: string;
   let diffError: string | undefined;
-  let gitContext: Awaited<ReturnType<typeof getGitContext>> | undefined;
+  let gitContext: VcsContext | undefined;
+  let vcsProvider: VcsProvider | undefined;
   let prMetadata: Awaited<ReturnType<typeof fetchPR>>["metadata"] | undefined;
 
   if (isPRMode) {
@@ -189,8 +190,9 @@ if (args[0] === "sessions") {
     }
   } else {
     // --- Local Review Mode ---
-    gitContext = await getGitContext();
-    const diffResult = await runGitDiff("uncommitted", gitContext.defaultBranch);
+    vcsProvider = await getVcsProvider();
+    gitContext = await vcsProvider.getContext();
+    const diffResult = await vcsProvider.runDiff("uncommitted", gitContext.defaultBranch);
     rawPatch = diffResult.patch;
     gitRef = diffResult.label;
     diffError = diffResult.error;
@@ -206,6 +208,7 @@ if (args[0] === "sessions") {
     origin: "claude-code",
     diffType: isPRMode ? undefined : "uncommitted",
     gitContext,
+    vcsProvider,
     prMetadata,
     sharingEnabled,
     shareBaseUrl,

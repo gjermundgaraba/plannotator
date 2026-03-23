@@ -12,6 +12,9 @@
     "./pr-provider": "./pr-provider.ts",
     "./project": "./project.ts",
     "./storage": "./storage.ts",
-    "./draft": "./draft.ts"
+    "./draft": "./draft.ts",
+    "./vcs": "./vcs.ts",
+    "./vcs-git": "./vcs-git.ts",
+    "./vcs-jj": "./vcs-jj.ts"
   }
 }

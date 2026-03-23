@@ -46,45 +46,67 @@ function getDirName(path: string): string | null {
   return parts[parts.length - 1] || null;
 }
 
-/**
- * Get current git branch
- */
-async function getCurrentBranch(): Promise<string | undefined> {
+async function getCurrentBranchOrBookmark(): Promise<string | undefined> {
+  // Try jj first
+  try {
+    const jjResult = await $`jj log -r @ --no-graph -T 'bookmarks.join(",")'`.quiet().nothrow();
+    if (jjResult.exitCode === 0) {
+      const first = jjResult.stdout.toString().trim().split(",")[0];
+      return first || "@";
+    }
+  } catch {}
+
+  // Fall back to git
   try {
     const result = await $`git rev-parse --abbrev-ref HEAD`.quiet().nothrow();
     if (result.exitCode === 0) {
       const branch = result.stdout.toString().trim();
       return branch && branch !== "HEAD" ? branch : undefined;
     }
-  } catch {
-    // Not in a git repo
-  }
+  } catch {}
   return undefined;
 }
 
-/**
- * Detect repository info with fallback chain
- *
- * 1. Try org/repo from git remote origin
- * 2. Fall back to git repo root directory name
- * 3. Fall back to current working directory name
- */
 export async function getRepoInfo(): Promise<RepoInfo | null> {
   let branch: string | undefined;
 
-  // Try git remote URL first
+  // Try jj remote URL first
+  try {
+    const jjRoot = await $`jj root`.quiet().nothrow();
+    if (jjRoot.exitCode === 0) {
+      const remoteResult = await $`jj git remote list`.quiet().nothrow();
+      if (remoteResult.exitCode === 0) {
+        for (const line of remoteResult.stdout.toString().trim().split("\n")) {
+          const parts = line.split(/\s+/);
+          if (parts[0] === "origin" && parts[1]) {
+            const orgRepo = parseRemoteUrl(parts[1]);
+            if (orgRepo) {
+              branch = await getCurrentBranchOrBookmark();
+              return { display: orgRepo, branch };
+            }
+          }
+        }
+      }
+      // jj repo but no origin remote — use root dir name
+      const repoName = getDirName(jjRoot.stdout.toString());
+      if (repoName) {
+        branch = await getCurrentBranchOrBookmark();
+        return { display: repoName, branch };
+      }
+    }
+  } catch {}
+
+  // Try git remote URL
   try {
     const result = await $`git remote get-url origin`.quiet().nothrow();
     if (result.exitCode === 0) {
       const orgRepo = parseRemoteUrl(result.stdout.toString().trim());
       if (orgRepo) {
-        branch = await getCurrentBranch();
+        branch = await getCurrentBranchOrBookmark();
         return { display: orgRepo, branch };
       }
     }
-  } catch {
-    // Git not available
-  }
+  } catch {}
 
   // Fallback: git repo root name
   try {
@@ -92,23 +114,19 @@ export async function getRepoInfo(): Promise<RepoInfo | null> {
     if (result.exitCode === 0) {
       const repoName = getDirName(result.stdout.toString());
       if (repoName) {
-        branch = await getCurrentBranch();
+        branch = await getCurrentBranchOrBookmark();
         return { display: repoName, branch };
       }
     }
-  } catch {
-    // Not in a git repo
-  }
+  } catch {}
 
-  // Final fallback: current directory (no branch - not a git repo)
+  // Final fallback: current directory
   try {
     const dirName = getDirName(process.cwd());
     if (dirName) {
       return { display: dirName };
     }
-  } catch {
-    // Shouldn't happen
-  }
+  } catch {}
 
   return null;
 }

@@ -33,7 +33,7 @@ import { FileTree } from './components/FileTree';
 import { DEMO_DIFF } from './demoData';
 import { exportReviewFeedback } from './utils/exportFeedback';
 import type { DiffFile } from './types';
-import type { DiffOption, WorktreeInfo, GitContext } from '@plannotator/shared/types';
+import type { DiffOption, WorktreeInfo, VcsContext, VcsType } from '@plannotator/shared/types';
 import type { PRMetadata } from '@plannotator/shared/pr-provider';
 import { altKey } from '@plannotator/ui/utils/platform';
 
@@ -45,7 +45,7 @@ interface DiffData {
   gitRef: string;
   origin?: 'opencode' | 'claude-code' | 'pi';
   diffType?: string;
-  gitContext?: GitContext;
+  vcsContext?: VcsContext;
   sharingEnabled?: boolean;
 }
 
@@ -101,7 +101,7 @@ const ReviewApp: React.FC = () => {
   const [hideViewedFiles, setHideViewedFiles] = useState(false);
   const [origin, setOrigin] = useState<'opencode' | 'claude-code' | 'pi' | null>(null);
   const [diffType, setDiffType] = useState<string>('uncommitted');
-  const [gitContext, setGitContext] = useState<GitContext | null>(null);
+  const [vcsContext, setVcsContext] = useState<VcsContext | null>(null);
   const [isLoadingDiff, setIsLoadingDiff] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [isSendingFeedback, setIsSendingFeedback] = useState(false);
@@ -326,7 +326,7 @@ const ReviewApp: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd/Ctrl+F to focus search (only when sidebar is rendered)
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !isTypingTarget(e.target)) {
-        if (files.length > 1 || gitContext?.diffOptions) {
+        if (files.length > 1 || vcsContext?.diffOptions) {
           e.preventDefault();
           openSearch();
         }
@@ -360,7 +360,7 @@ const ReviewApp: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showExportModal, showDestinationMenu, searchQuery, searchMatches, openSearch, stepSearchMatch, clearSearch, files, gitContext?.diffOptions]);
+  }, [showExportModal, showDestinationMenu, searchQuery, searchMatches, openSearch, stepSearchMatch, clearSearch, files, vcsContext?.diffOptions]);
 
   // Get annotations for active file
   const activeFileAnnotations = useMemo(() => {
@@ -381,7 +381,7 @@ const ReviewApp: React.FC = () => {
         gitRef: string;
         origin?: 'opencode' | 'claude-code' | 'pi';
         diffType?: string;
-        gitContext?: GitContext;
+        vcsContext?: VcsContext;
         sharingEnabled?: boolean;
         repoInfo?: { display: string; branch?: string };
         prMetadata?: PRMetadata;
@@ -395,13 +395,13 @@ const ReviewApp: React.FC = () => {
           gitRef: data.gitRef,
           origin: data.origin,
           diffType: data.diffType,
-          gitContext: data.gitContext,
+          vcsContext: data.vcsContext,
           sharingEnabled: data.sharingEnabled,
         });
         setFiles(apiFiles);
         if (data.origin) setOrigin(data.origin);
         if (data.diffType) setDiffType(data.diffType);
-        if (data.gitContext) setGitContext(data.gitContext);
+        if (data.vcsContext) setVcsContext(data.vcsContext);
         if (data.sharingEnabled !== undefined) setSharingEnabled(data.sharingEnabled);
         if (data.repoInfo) setRepoInfo(data.repoInfo);
         if (data.prMetadata) setPrMetadata(data.prMetadata);
@@ -560,6 +560,7 @@ const ReviewApp: React.FC = () => {
   );
   const { stagedFiles, stagingFile, canStageFiles, stageFile, resetStagedFiles, stageError } = useGitAdd({
     activeDiffBase,
+    vcsType: vcsContext?.vcsType,
     onFileViewed: handleFileViewedFromStage,
   });
 
@@ -1287,7 +1288,7 @@ const ReviewApp: React.FC = () => {
         {/* Main content */}
         <div className={`flex-1 flex overflow-hidden ${isResizing ? 'select-none' : ''}`}>
           {/* File tree sidebar - show when multiple files OR diff options available */}
-          {(files.length > 1 || gitContext?.diffOptions) && (
+          {(files.length > 1 || vcsContext?.diffOptions) && (
             <>
               <FileTree
                 files={files}
@@ -1299,16 +1300,17 @@ const ReviewApp: React.FC = () => {
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
                 enableKeyboardNav={!showExportModal}
-                diffOptions={gitContext?.diffOptions}
+                diffOptions={vcsContext?.diffOptions}
                 activeDiffType={activeDiffBase}
                 onSelectDiff={handleDiffSwitch}
                 isLoadingDiff={isLoadingDiff}
                 width={fileTreeResize.width}
-                worktrees={gitContext?.worktrees}
+                worktrees={vcsContext?.worktrees}
                 activeWorktreePath={activeWorktreePath}
                 onSelectWorktree={handleWorktreeSwitch}
-                currentBranch={gitContext?.currentBranch}
+                currentBranch={vcsContext?.currentBranch}
                 stagedFiles={stagedFiles}
+                vcsType={vcsContext?.vcsType}
                 searchQuery={searchQuery}
                 searchInputRef={searchInputRef}
                 onSearchChange={handleSearchInputChange}
@@ -1402,12 +1404,12 @@ const ReviewApp: React.FC = () => {
                           {activeDiffBase === 'staged' && "No staged changes. Stage some files with git add."}
                           {activeDiffBase === 'unstaged' && "No unstaged changes. All changes are staged."}
                           {activeDiffBase === 'last-commit' && `No changes in the last commit${activeWorktreePath ? ' in this worktree' : ''}.`}
-                          {activeDiffBase === 'branch' && `No changes vs ${gitContext?.defaultBranch || 'main'}${activeWorktreePath ? ' in this worktree' : ''}.`}
+                          {activeDiffBase === 'branch' && `No changes vs ${vcsContext?.defaultBranch || 'main'}${activeWorktreePath ? ' in this worktree' : ''}.`}
                         </p>
                       </>
                     )}
                   </div>
-                  {gitContext?.diffOptions && gitContext.diffOptions.length > 1 && (
+                  {vcsContext?.diffOptions && vcsContext.diffOptions.length > 1 && (
                     <p className="text-xs text-muted-foreground/60">
                       Try selecting a different view from the dropdown.
                     </p>

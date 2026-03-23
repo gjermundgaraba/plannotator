@@ -7,7 +7,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { execSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -16,15 +16,9 @@ import { Readable } from "node:stream";
 import {
   type DiffOption,
   type DiffType,
-  type GitCommandResult,
-  type GitContext,
-  type ReviewGitRuntime,
-  getFileContentsForDiff as getFileContentsForDiffCore,
-  getGitContext as getGitContextCore,
-  gitAddFile as gitAddFileCore,
-  gitResetFile as gitResetFileCore,
+  type CommandResult,
+  type VcsContext,
   parseWorktreeDiffType,
-  runGitDiff as runGitDiffCore,
   validateFilePath,
 } from "./review-core.js";
 import {
@@ -39,6 +33,13 @@ import {
 } from "./storage.js";
 import { contentHash, saveDraft, loadDraft, deleteDraft } from "./draft.js";
 import { sanitizeTag } from "./project.js";
+import {
+  type VcsProvider,
+  type VcsRuntime,
+  type VcsType,
+  detectVcsType,
+  createVcsProvider,
+} from "./vcs.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -363,17 +364,15 @@ export function openBrowser(url: string): { opened: boolean; isRemote?: boolean;
 
 // ── Pi-specific helpers ──────────────────────────────────────────────────
 
-function detectProjectName(): string {
+async function detectProjectName(): Promise<string> {
   try {
-    const toplevel = execSync("git rev-parse --show-toplevel", {
-      encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
-    }).trim();
-    const name = basename(toplevel);
-    return sanitizeTag(name) ?? "_unknown";
-  } catch {
-    // Not a git repo — fall back to cwd
-  }
+    const provider = await getVcsProvider();
+    const root = await provider.getRoot();
+    if (root) {
+      const name = basename(root);
+      return sanitizeTag(name) ?? "_unknown";
+    }
+  } catch {}
   try {
     const name = basename(process.cwd());
     return sanitizeTag(name) ?? "_unknown";
@@ -401,26 +400,30 @@ function getDirName(path: string): string | null {
   return parts[parts.length - 1] || null;
 }
 
-function getRepoInfo(): { display: string; branch?: string } | null {
-  const branch = git("rev-parse --abbrev-ref HEAD");
-  const safeBranch = branch && branch !== "HEAD" ? branch : undefined;
+async function getRepoInfo(): Promise<{ display: string; branch?: string } | null> {
+  try {
+    const provider = await getVcsProvider();
+    const [remoteUrl, currentRef, root] = await Promise.all([
+      provider.getRemoteUrl(),
+      provider.getCurrentRef(),
+      provider.getRoot(),
+    ]);
 
-  const originUrl = git("remote get-url origin");
-  const orgRepo = parseRemoteUrl(originUrl);
-  if (orgRepo) {
-    return { display: orgRepo, branch: safeBranch };
-  }
+    const safeBranch = currentRef && currentRef !== "HEAD" && currentRef !== "@" ? currentRef : undefined;
 
-  const topLevel = git("rev-parse --show-toplevel");
-  const repoName = getDirName(topLevel);
-  if (repoName) {
-    return { display: repoName, branch: safeBranch };
-  }
+    if (remoteUrl) {
+      const orgRepo = parseRemoteUrl(remoteUrl);
+      if (orgRepo) return { display: orgRepo, branch: safeBranch };
+    }
+
+    if (root) {
+      const repoName = getDirName(root);
+      if (repoName) return { display: repoName, branch: safeBranch };
+    }
+  } catch {}
 
   const cwdName = getDirName(process.cwd());
-  if (cwdName) {
-    return { display: cwdName };
-  }
+  if (cwdName) return { display: cwdName };
 
   return null;
 }
@@ -469,7 +472,7 @@ export async function startPlanReviewServer(options: {
 
   // --- Plan review mode setup (skip in archive mode) ---
   const slug = options.mode !== "archive" ? generateSlug(options.plan) : "";
-  const project = options.mode !== "archive" ? detectProjectName() : "";
+  const project = options.mode !== "archive" ? await detectProjectName() : "";
   const historyResult = options.mode !== "archive"
     ? saveToHistory(project, slug, options.plan)
     : { version: 0, path: "", isNew: false };
@@ -558,7 +561,8 @@ export async function startPlanReviewServer(options: {
   };
 }
 
-export type { DiffType, DiffOption, GitContext } from "./review-core.js";
+export type { DiffType, DiffOption, VcsContext } from "./review-core.js";
+export type { VcsProvider } from "./vcs.js";
 
 export interface ReviewServerResult {
   port: number;
@@ -573,18 +577,9 @@ export interface ReviewServerResult {
   stop: () => void;
 }
 
-/** Run a git command and return stdout (empty string on error). */
-function git(cmd: string): string {
-  try {
-    return execSync(`git ${cmd}`, { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-  } catch {
-    return "";
-  }
-}
-
-const reviewRuntime: ReviewGitRuntime = {
-  async runGit(args: string[], options?: { cwd?: string }): Promise<GitCommandResult> {
-    const result = spawnSync("git", args, {
+const nodeVcsRuntime: VcsRuntime = {
+  async runCmd(cmd: string, args: string[], options?: { cwd?: string }): Promise<CommandResult> {
+    const result = spawnSync(cmd, args, {
       cwd: options?.cwd,
       encoding: "utf-8",
     });
@@ -604,15 +599,26 @@ const reviewRuntime: ReviewGitRuntime = {
   },
 };
 
-export function getGitContext(): Promise<GitContext> {
-  return getGitContextCore(reviewRuntime);
+let cachedProvider: VcsProvider | null = null;
+
+export async function getVcsProvider(): Promise<VcsProvider> {
+  if (cachedProvider) return cachedProvider;
+  const type = await detectVcsType(nodeVcsRuntime);
+  cachedProvider = await createVcsProvider(type, nodeVcsRuntime);
+  return cachedProvider;
 }
 
-export function runGitDiff(
+export async function getGitContext(): Promise<VcsContext> {
+  const provider = await getVcsProvider();
+  return provider.getContext();
+}
+
+export async function runGitDiff(
   diffType: DiffType,
   defaultBranch = "main",
 ): Promise<{ patch: string; label: string; error?: string }> {
-  return runGitDiffCore(reviewRuntime, diffType, defaultBranch);
+  const provider = await getVcsProvider();
+  return provider.runDiff(diffType, defaultBranch);
 }
 
 export async function startReviewServer(options: {
@@ -621,14 +627,15 @@ export async function startReviewServer(options: {
   htmlContent: string;
   origin?: string;
   diffType?: DiffType;
-  gitContext?: GitContext;
+  gitContext?: VcsContext;
   error?: string;
   sharingEnabled?: boolean;
   shareBaseUrl?: string;
   pasteApiUrl?: string;
 }): Promise<ReviewServerResult> {
   const draftKey = contentHash(options.rawPatch);
-  const repoInfo = getRepoInfo();
+  const repoInfo = await getRepoInfo();
+  const provider = await getVcsProvider();
   const editorAnnotations = createEditorAnnotationHandler();
   let currentPatch = options.rawPatch;
   let currentGitRef = options.gitRef;
@@ -665,7 +672,7 @@ export async function startReviewServer(options: {
         gitRef: currentGitRef,
         origin: options.origin ?? "pi",
         diffType: currentDiffType,
-        gitContext: options.gitContext,
+        vcsContext: options.gitContext,
         sharingEnabled,
         shareBaseUrl,
         pasteApiUrl,
@@ -713,8 +720,7 @@ export async function startReviewServer(options: {
         }
       }
       const defaultBranch = options.gitContext?.defaultBranch || "main";
-      const result = await getFileContentsForDiffCore(
-        reviewRuntime,
+      const result = await provider.getFileContentsForDiff(
         currentDiffType,
         defaultBranch,
         filePath,
@@ -801,9 +807,17 @@ export async function startReviewServer(options: {
           if (parsed) cwd = parsed.path;
         }
         if (body.undo) {
-          await gitResetFileCore(reviewRuntime, filePath, cwd);
+          if (!provider.unstageFile) {
+            json(res, { error: "Staging not supported for this VCS" }, 400);
+            return;
+          }
+          await provider.unstageFile(filePath, cwd);
         } else {
-          await gitAddFileCore(reviewRuntime, filePath, cwd);
+          if (!provider.stageFile) {
+            json(res, { error: "Staging not supported for this VCS" }, 400);
+            return;
+          }
+          await provider.stageFile(filePath, cwd);
         }
         json(res, { ok: true });
       } catch (err) {

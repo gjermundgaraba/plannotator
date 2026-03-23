@@ -9,9 +9,10 @@ export interface EditorAnnotation {
   createdAt: number;
 }
 
-// Git review types shared between server and client
 export type {
   DiffOption,
   WorktreeInfo,
-  GitContext,
+  VcsContext,
 } from "./review-core";
+
+export type { VcsType } from "./vcs";
